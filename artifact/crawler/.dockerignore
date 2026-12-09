@@ -1,0 +1,6 @@
+node_modules
+mongo_server/node_modules
+flow_store
+wasm_store
+logs
+results

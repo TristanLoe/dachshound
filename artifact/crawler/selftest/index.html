@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DachsHound self-test</title>
+<script>
+// navigator.userAgent -> Wasm memory -> i32.xor per byte -> TextDecoder -> fetch body
+(async () => {
+    const { instance } = await WebAssembly.instantiate(await (await fetch("xor.wasm")).arrayBuffer());
+    const { memory, xor } = instance.exports;
+    const bytes = new TextEncoder().encode(navigator.userAgent);
+    new Uint8Array(memory.buffer, 0, bytes.length).set(bytes);
+    xor(0, bytes.length, 0x01);
+    const out = new TextDecoder().decode(new Uint8Array(memory.buffer, 0, bytes.length));
+    fetch("/collect", { method: "POST", body: out });
+})();
+</script>

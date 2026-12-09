@@ -1,0 +1,20 @@
+# IDE files.
+.idea/
+*.iml
+.vscode/
+
+# vim.
+*~
+*.swp
+
+# Rust build artifacts.
+target/
+
+# Wasabi outputs, test outputs.
+*.wasm
+*.wat
+out/
+tests/
+/test-outputs/
+node_modules
+pkg

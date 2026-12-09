@@ -1,0 +1,77 @@
+# DachsHound crawler. In the Docker image the instrumentation server and the findings
+# bridge are already running (docker-entrypoint.sh); MariaDB and MongoDB are located
+# through DB_HOST/DB_PORT and MONGO_HOST/MONGO_PORT.
+
+set shell := ["bash", "-c"]
+
+db_host := env_var_or_default("DB_HOST", "127.0.0.1")
+db_port := env_var_or_default("DB_PORT", "3306")
+mongo := "mongodb://" + env_var_or_default("MONGO_HOST", "127.0.0.1") + ":" + env_var_or_default("MONGO_PORT", "27017")
+node := "node --max-old-space-size=8192"
+db := "--dbHost=" + db_host + " --dbPort=" + db_port
+
+export FOXHOUND_PATH := env_var_or_default("FOXHOUND_PATH", justfile_directory() + "/foxhound/foxhound")
+
+default:
+    @just --list
+
+# Create the tables; with a list from lists/, also queue its URLs (e.g. wasm_targets.csv)
+seed list="":
+    {{node}} main.js --task=seed {{db}} {{ if list == "" { "" } else { "--seedList=" + list } }}
+
+# Visit and analyze a single page
+vp url:
+    {{node}} main.js --task=crawl --url='{{url}}' {{db}}
+
+# Visit the 25 pages of the 20 websites of Table 4, `jobs` at a time (log in logs/top20.log)
+top20 jobs="4":
+    @tail -n +2 lists/top20.tsv | cut -f3 | xargs -P {{jobs}} -I{} bash -c 'just vp "$1" >> logs/top20.log 2>&1; echo "  visited $1"' _ {}
+
+# Crawl all queued pages with `workers` parallel workers (logs in logs/)
+crawl workers="10":
+    bash crawl-workers.sh {{workers}} {{db}}
+
+# Feature records of all findings (results/features.jsonl.gz)
+features:
+    {{node}} analysis/features.js --mongo={{mongo}} {{db}} --out=results/features.jsonl.gz
+
+# Load the 1,399 T1/T2 sink findings of the paper (data/), replacing the findings and pages recorded so far
+load archive="/dachshound/data/t1t2SinkFindings.tar.xz":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "flow store"
+    tar -xJf {{archive}} -C flow_store --strip-components=2 t1t2SinkFindings/flow_store
+    echo "pages and wasm_files"
+    tar -xJOf {{archive}} t1t2SinkFindings/crawl.sql | {{node}} analysis/load.js sql {{db}}
+    echo "findings"
+    tar -xJOf {{archive}} t1t2SinkFindings/findings.jsonl | {{node}} analysis/load.js findings --mongo={{mongo}}
+    echo "done; apply the rules with: docker compose run --rm crawler just rules"
+
+# T1/T2 rule matches over the feature records (results/rules.json)
+rules: features
+    python3 analysis/rules.py results/features.jsonl.gz results/rules.json
+
+# Self-test, then the websites of Table 4, the T1/T2 rules and a report per website
+verify jobs="4":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "== Self-test"
+    just selftest
+    echo "== Visiting the 25 pages of the 20 websites of Table 4 ({{jobs}} at a time, about 30 minutes)"
+    just top20 {{jobs}}
+    echo "== Feature records and T1/T2 rules (log in logs/rules.log)"
+    just rules > logs/rules.log 2>&1
+    node analysis/verify.js {{db}}
+
+# A recorded finding with its complete taint flow, from source to sink (--json: raw document)
+flow uuid *json:
+    @node analysis/showflow.js {{uuid}} {{json}}
+
+# Visit a local test page and check that its JS -> Wasm -> JS flow was recorded
+selftest:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 -m http.server 8099 --bind 127.0.0.1 --directory selftest > logs/selftest-server.log 2>&1 &
+    trap "kill $!" EXIT
+    DHOUND_FULL_SECONDS=20 DHOUND_PROBE_SECONDS=20 just vp http://127.0.0.1:8099/ > logs/selftest.log 2>&1
+    node selftest/check.js

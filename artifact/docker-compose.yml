@@ -1,0 +1,44 @@
+# DachsHound: MariaDB (pages, modules), MongoDB (findings) and the crawler.
+name: dachshound
+
+services:
+  db:
+    image: docker.io/library/mariadb:11.2.6@sha256:ff87d49107a1e4878c63c3a3132bfdf628e6732879b8e4ceb72e041206d3aece
+    command: --max-allowed-packet=1073741824
+    environment:
+      MARIADB_ROOT_PASSWORD: crawler
+      MARIADB_USER: crawler
+      MARIADB_PASSWORD: crawler
+      MARIADB_DATABASE: _dhound
+    volumes:
+      - mariadb:/var/lib/mysql
+
+  mongo:
+    image: docker.io/library/mongo:8.2.2@sha256:bf5995bcccb65725aa81fd92e68449323c94b96bf1c1fa9f7acbc2a8ad518114
+    volumes:
+      - mongo:/data/db
+
+  crawler:
+    build: ./crawler
+    image: dachshound-crawler:1.0
+    depends_on: [db, mongo]
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      MONGO_HOST: mongo
+      MONGO_PORT: "27017"
+    shm_size: 2gb
+    volumes:
+      - flow_store:/dachshound/crawler/flow_store
+      - wasm_store:/dachshound/crawler/wasm_store
+      - logs:/dachshound/crawler/logs
+      - results:/dachshound/crawler/results
+      - ./data:/dachshound/data:ro
+
+volumes:
+  mariadb:
+  mongo:
+  flow_store:
+  wasm_store:
+  logs:
+  results:
